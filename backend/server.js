@@ -20,7 +20,7 @@ const siteFormsRouter = require("./routes/site-forms");
 const settingsRouter = require("./routes/settings").router;
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
 const allowCustomerApi = (req, res, next) => {
