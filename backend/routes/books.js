@@ -3,6 +3,7 @@ const pool = require("../db");
 const { authenticateAdmin } = require("../middleware/admin-auth");
 
 const router = express.Router();
+
 const allowedFields = new Set([
   "category_id",
   "sku",
@@ -19,7 +20,9 @@ const allowedFields = new Set([
   "cover_image_url",
   "is_active",
 ]);
+
 const requiredFields = ["category_id", "sku", "title", "author", "price"];
+
 const bookSelect = `
   SELECT b.book_id, b.category_id, b.sku, b.isbn, b.title, b.author,
     b.description, b.publisher,
@@ -51,6 +54,7 @@ function validateBookInput(body, partial) {
 
   const keys = Object.keys(body);
   const unsupportedField = keys.find((key) => !allowedFields.has(key));
+
   if (unsupportedField) {
     return { error: `Unsupported book field: ${unsupportedField}.` };
   }
@@ -61,6 +65,7 @@ function validateBookInput(body, partial) {
 
   if (!partial) {
     const missingField = requiredFields.find((field) => !keys.includes(field));
+
     if (missingField) {
       return { error: `${missingField} is required.` };
     }
@@ -68,29 +73,42 @@ function validateBookInput(body, partial) {
 
   const values = {};
   const has = (field) => Object.prototype.hasOwnProperty.call(body, field);
+
   const setText = (field, maxLength, options) => {
     if (!has(field)) return null;
+
     const value = body[field];
+
     if (value === null && options.nullable) {
       values[field] = null;
       return null;
     }
-    if (typeof value !== "string") return `${field} must be a string.`;
+
+    if (typeof value !== "string") {
+      return `${field} must be a string.`;
+    }
 
     const normalized = value.trim();
-    if (options.required && !normalized) return `${field} cannot be empty.`;
+
+    if (options.required && !normalized) {
+      return `${field} cannot be empty.`;
+    }
+
     if (normalized.length > maxLength) {
       return `${field} must be no more than ${maxLength} characters.`;
     }
+
     values[field] = options.emptyAsNull && !normalized ? null : normalized;
     return null;
   };
 
   if (has("category_id")) {
     const value = body.category_id;
+
     if (!Number.isSafeInteger(value) || value < 1) {
       return { error: "category_id must be a positive integer." };
     }
+
     values.category_id = value;
   }
 
@@ -102,6 +120,7 @@ function validateBookInput(body, partial) {
     ["description", 65535, { nullable: true }],
     ["publisher", 180, { nullable: true, emptyAsNull: true }],
   ];
+
   for (const [field, maxLength, options] of textFields) {
     const error = setText(field, maxLength, options);
     if (error) return { error };
@@ -116,6 +135,7 @@ function validateBookInput(body, partial) {
     ) {
       return { error: "price must be a non-negative number within the supported range." };
     }
+
     values.price = body.price;
   }
 
@@ -123,6 +143,7 @@ function validateBookInput(body, partial) {
     if (typeof body.currency !== "string" || !/^[A-Za-z]{3}$/.test(body.currency)) {
       return { error: "currency must be a three-letter currency code." };
     }
+
     values.currency = body.currency.toUpperCase();
   }
 
@@ -134,6 +155,7 @@ function validateBookInput(body, partial) {
     ) {
       return { error: "stock_quantity must be a non-negative integer." };
     }
+
     values.stock_quantity = body.stock_quantity;
   }
 
@@ -153,20 +175,24 @@ function validateBookInput(body, partial) {
 
   if (has("publication_date")) {
     const value = body.publication_date;
+
     if (value === null) {
       values.publication_date = null;
     } else if (typeof value !== "string") {
       return { error: "publication_date must be a YYYY-MM-DD date or null." };
     } else {
       const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+
       if (!match) {
         return { error: "publication_date must be a YYYY-MM-DD date or null." };
       }
+
       const [, yearText, monthText, dayText] = match;
       const year = Number(yearText);
       const month = Number(monthText);
       const day = Number(dayText);
       const date = new Date(Date.UTC(year, month - 1, day));
+
       if (
         year < 1000
         || date.getUTCFullYear() !== year
@@ -175,20 +201,28 @@ function validateBookInput(body, partial) {
       ) {
         return { error: "publication_date must be a valid YYYY-MM-DD date." };
       }
+
       values.publication_date = value;
     }
   }
 
   if (has("cover_image_url")) {
-    const error = setText("cover_image_url", 2048, { nullable: true, emptyAsNull: true });
+    const error = setText("cover_image_url", 2048, {
+      nullable: true,
+      emptyAsNull: true,
+    });
+
     if (error) return { error };
+
     if (values.cover_image_url !== null) {
       let imageUrl;
+
       try {
         imageUrl = new URL(values.cover_image_url);
       } catch {
         return { error: "cover_image_url must be a valid HTTP or HTTPS URL." };
       }
+
       if (imageUrl.protocol !== "http:" && imageUrl.protocol !== "https:") {
         return { error: "cover_image_url must be a valid HTTP or HTTPS URL." };
       }
@@ -199,6 +233,7 @@ function validateBookInput(body, partial) {
     if (typeof body.is_active !== "boolean") {
       return { error: "is_active must be a boolean." };
     }
+
     values.is_active = body.is_active;
   }
 
@@ -212,12 +247,14 @@ function handleDatabaseError(res, error, operation) {
       message: "A book with this SKU or ISBN already exists.",
     });
   }
+
   if (error.code === "ER_NO_REFERENCED_ROW_2") {
     return res.status(400).json({
       success: false,
       message: "The selected category does not exist.",
     });
   }
+
   if (error.code === "ER_ROW_IS_REFERENCED_2") {
     return res.status(409).json({
       success: false,
@@ -226,6 +263,7 @@ function handleDatabaseError(res, error, operation) {
   }
 
   console.error(`${operation} failed:`, error.message);
+
   return res.status(500).json({
     success: false,
     message: "A database error occurred while processing the book request.",
@@ -243,6 +281,7 @@ router.get("/", async (req, res) => {
 
 router.get("/search", async (req, res) => {
   const query = req.query.q;
+
   if (typeof query !== "string" || !query.trim() || query.trim().length > 100) {
     return res.status(400).json({
       success: false,
@@ -252,6 +291,7 @@ router.get("/search", async (req, res) => {
 
   try {
     const pattern = `%${query.trim()}%`;
+
     const [books] = await pool.execute(
       `${bookSelect}
        WHERE b.title LIKE ?
@@ -262,6 +302,7 @@ router.get("/search", async (req, res) => {
        ORDER BY b.title ASC`,
       [pattern, pattern, pattern, pattern, pattern],
     );
+
     return res.json({ success: true, books });
   } catch (error) {
     return handleDatabaseError(res, error, "Searching books");
@@ -270,6 +311,7 @@ router.get("/search", async (req, res) => {
 
 router.get("/category/:categoryId", async (req, res) => {
   const { categoryId } = req.params;
+
   if (!isPositiveId(categoryId)) {
     return res.status(400).json({
       success: false,
@@ -282,6 +324,7 @@ router.get("/category/:categoryId", async (req, res) => {
       "SELECT category_id FROM categories WHERE category_id = ?",
       [categoryId],
     );
+
     if (categories.length === 0) {
       return res.status(404).json({
         success: false,
@@ -293,14 +336,121 @@ router.get("/category/:categoryId", async (req, res) => {
       `${bookSelect} WHERE b.category_id = ? ORDER BY b.title ASC`,
       [categoryId],
     );
+
     return res.json({ success: true, books });
   } catch (error) {
     return handleDatabaseError(res, error, "Filtering books by category");
   }
 });
 
+// ONE-TIME COVER IMPORT
+// Finds and saves Google Books cover images for books without covers.
+
+function normalizeBookText(value) {
+  return String(value || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+router.post("/covers/fill-missing", authenticateAdmin, async (req, res) => {
+  try {
+    const [books] = await pool.query(
+      `SELECT book_id, title, author
+       FROM books
+       WHERE cover_image_url IS NULL OR cover_image_url = ''
+       ORDER BY book_id ASC`
+    );
+
+    const updated = [];
+    const notFound = [];
+
+    for (const book of books) {
+      try {
+        const search = `intitle:${book.title} inauthor:${book.author}`;
+
+        const apiUrl =
+          `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(search)}&maxResults=10&printType=books`;
+
+        const response = await fetch(apiUrl, {
+          headers: { Accept: "application/json" },
+        });
+
+        if (!response.ok) {
+          notFound.push({
+            book_id: book.book_id,
+            title: book.title,
+            reason: "Google Books search failed",
+          });
+          continue;
+        }
+
+        const data = await response.json();
+        const expectedTitle = normalizeBookText(book.title);
+        const expectedAuthor = normalizeBookText(book.author);
+
+        const match = (data.items || []).find((item) => {
+          const info = item.volumeInfo || {};
+          const actualTitle = normalizeBookText(info.title);
+          const actualAuthors = normalizeBookText((info.authors || []).join(" "));
+
+          return actualTitle === expectedTitle
+            && actualAuthors.includes(expectedAuthor);
+        });
+
+        const imageUrl =
+          match?.volumeInfo?.imageLinks?.thumbnail
+          || match?.volumeInfo?.imageLinks?.smallThumbnail;
+
+        if (!imageUrl) {
+          notFound.push({
+            book_id: book.book_id,
+            title: book.title,
+            reason: "No matching cover image found",
+          });
+          continue;
+        }
+
+        const secureImageUrl = imageUrl.replace(/^http:\/\//i, "https://");
+
+        await pool.execute(
+          "UPDATE books SET cover_image_url = ? WHERE book_id = ?",
+          [secureImageUrl, book.book_id]
+        );
+
+        updated.push({
+          book_id: book.book_id,
+          title: book.title,
+        });
+      } catch (bookError) {
+        console.error(`Cover lookup failed for ${book.title}:`, bookError.message);
+
+        notFound.push({
+          book_id: book.book_id,
+          title: book.title,
+          reason: "Lookup error",
+        });
+      }
+    }
+
+    return res.json({
+      success: true,
+      message: `Saved ${updated.length} book cover(s).`,
+      updated_count: updated.length,
+      not_found_count: notFound.length,
+      updated,
+      not_found: notFound,
+    });
+  } catch (error) {
+    return handleDatabaseError(res, error, "Filling missing book covers");
+  }
+});
+
 router.get("/:id/reviews", async (req, res) => {
   const { id } = req.params;
+
   if (!isPositiveId(id)) {
     return res.status(400).json({
       success: false,
@@ -313,6 +463,7 @@ router.get("/:id/reviews", async (req, res) => {
       "SELECT book_id FROM books WHERE book_id = ?",
       [id],
     );
+
     if (books.length === 0) {
       return res.status(404).json({ success: false, message: "Book not found." });
     }
@@ -328,6 +479,7 @@ router.get("/:id/reviews", async (req, res) => {
        ORDER BY r.created_at DESC, r.review_id DESC`,
       [id],
     );
+
     const [[summary]] = await pool.execute(
       `SELECT COALESCE(ROUND(AVG(rating), 1), 0) AS average_rating,
          COUNT(*) AS rating_count
@@ -335,6 +487,7 @@ router.get("/:id/reviews", async (req, res) => {
        WHERE book_id = ? AND is_approved = TRUE`,
       [id],
     );
+
     return res.json({
       success: true,
       summary: {
@@ -350,6 +503,7 @@ router.get("/:id/reviews", async (req, res) => {
 
 router.get("/:id", async (req, res) => {
   const { id } = req.params;
+
   if (!isPositiveId(id)) {
     return res.status(400).json({
       success: false,
@@ -358,10 +512,15 @@ router.get("/:id", async (req, res) => {
   }
 
   try {
-    const [books] = await pool.execute(`${bookSelect} WHERE b.book_id = ?`, [id]);
+    const [books] = await pool.execute(
+      `${bookSelect} WHERE b.book_id = ?`,
+      [id],
+    );
+
     if (books.length === 0) {
       return res.status(404).json({ success: false, message: "Book not found." });
     }
+
     return res.json({ success: true, book: books[0] });
   } catch (error) {
     return handleDatabaseError(res, error, "Getting book");
@@ -370,6 +529,7 @@ router.get("/:id", async (req, res) => {
 
 router.post("/", authenticateAdmin, async (req, res) => {
   const { values, error } = validateBookInput(req.body, false);
+
   if (error) {
     return res.status(400).json({ success: false, message: error });
   }
@@ -377,12 +537,18 @@ router.post("/", authenticateAdmin, async (req, res) => {
   try {
     const fields = Object.keys(values);
     const placeholders = fields.map(() => "?").join(", ");
+
     const [result] = await pool.execute(
       `INSERT INTO books (${fields.map((field) => `\`${field}\``).join(", ")})
        VALUES (${placeholders})`,
       Object.values(values),
     );
-    const [books] = await pool.execute(`${bookSelect} WHERE b.book_id = ?`, [result.insertId]);
+
+    const [books] = await pool.execute(
+      `${bookSelect} WHERE b.book_id = ?`,
+      [result.insertId],
+    );
+
     return res.status(201).json({
       success: true,
       message: "Book created successfully.",
@@ -395,6 +561,7 @@ router.post("/", authenticateAdmin, async (req, res) => {
 
 async function updateBook(req, res) {
   const { id } = req.params;
+
   if (!isPositiveId(id)) {
     return res.status(400).json({
       success: false,
@@ -403,6 +570,7 @@ async function updateBook(req, res) {
   }
 
   const { values, error } = validateBookInput(req.body, true);
+
   if (error) {
     return res.status(400).json({ success: false, message: error });
   }
@@ -412,17 +580,24 @@ async function updateBook(req, res) {
       "SELECT book_id FROM books WHERE book_id = ?",
       [id],
     );
+
     if (existingBooks.length === 0) {
       return res.status(404).json({ success: false, message: "Book not found." });
     }
 
     const fields = Object.keys(values);
+
     await pool.execute(
       `UPDATE books SET ${fields.map((field) => `\`${field}\` = ?`).join(", ")}
        WHERE book_id = ?`,
       [...Object.values(values), id],
     );
-    const [books] = await pool.execute(`${bookSelect} WHERE b.book_id = ?`, [id]);
+
+    const [books] = await pool.execute(
+      `${bookSelect} WHERE b.book_id = ?`,
+      [id],
+    );
+
     return res.json({
       success: true,
       message: "Book updated successfully.",
@@ -435,6 +610,7 @@ async function updateBook(req, res) {
 
 async function deleteBook(req, res) {
   const { id } = req.params;
+
   if (!isPositiveId(id)) {
     return res.status(400).json({
       success: false,
@@ -443,10 +619,15 @@ async function deleteBook(req, res) {
   }
 
   try {
-    const [result] = await pool.execute("DELETE FROM books WHERE book_id = ?", [id]);
+    const [result] = await pool.execute(
+      "DELETE FROM books WHERE book_id = ?",
+      [id],
+    );
+
     if (result.affectedRows === 0) {
       return res.status(404).json({ success: false, message: "Book not found." });
     }
+
     return res.json({ success: true, message: "Book deleted successfully." });
   } catch (error) {
     return handleDatabaseError(res, error, "Deleting book");
